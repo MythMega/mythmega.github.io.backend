@@ -10,7 +10,7 @@ export default {
         console.log("API Key:", apiKey);
 
       if (!steamId || !apiKey) {
-        return new Response(JSON.stringify({ error: "Missing parameters", SteamID: steamID, apiKey: apiKey  }), {
+        return new Response(JSON.stringify({ error: `Missing parameters - Steam : ${steamID}, Api : ${apiKey}`, SteamID: ``, apiKey: `apiKey`  }), {
           status: 400,
           headers: { "Content-Type": "application/json" }
         });
