@@ -6,6 +6,8 @@ export default {
     if (url.pathname === "/steam") {
       const steamId = url.searchParams.get("steamid");
       const apiKey = env.STEAM_API_KEY;
+        console.log("SteamID:", steamId);
+        console.log("API Key:", apiKey);
       console.log("SteamID:", steamId);
       console.log("API Key:", apiKey);
 
@@ -17,8 +19,6 @@ export default {
       }
 
       try {
-        console.log("SteamID:", steamId);
-        console.log("API Key:", apiKey);
         const apiUrl = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${apiKey}&steamid=${steamId}&include_appinfo=true`;
         const res = await fetch(apiUrl);
         const data = await res.json();
