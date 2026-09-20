@@ -1,0 +1,15 @@
+{
+  "name": "mythmega.github.io.backend",
+  "version": "1.0.0",
+  "description": "c'est le backend, juste les workers cloudflare",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "hono": "^4.13.8"
+  }
+}
