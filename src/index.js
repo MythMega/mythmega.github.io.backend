@@ -8,11 +8,9 @@ export default {
       const apiKey = env.STEAM_API_KEY;
         console.log("SteamID:", steamId);
         console.log("API Key:", apiKey);
-      console.log("SteamID:", steamId);
-      console.log("API Key:", apiKey);
 
       if (!steamId || !apiKey) {
-        return new Response(JSON.stringify({ error: "Missing parameters" }), {
+        return new Response(JSON.stringify({ error: "Missing parameters", SteamID: steamID, apiKey: apiKey  }), {
           status: 400,
           headers: { "Content-Type": "application/json" }
         });
