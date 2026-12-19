@@ -15,6 +15,14 @@ Renvoie la réponse brute de l'API Steam `GetOwnedGames` (jeux possédés,
 Recherche le pseudo sur SullyGnome (`standardsearch`), puis renvoie ses jeux
 (`channeltables/games`, période 7300 jours). `limit` : 1 à 200 (défaut 50).
 
+SullyGnome renvoie 403 aux requêtes sortantes des Cloudflare Workers. Le worker
+passe donc par le relais `r.jina.ai` (cache edge 10 min). Définissez une clé
+API gratuite Jina (`https://jina.ai/reader/`) pour éviter les 429 :
+
+```bash
+wrangler secret put JINA_API_KEY
+```
+
 ### `GET /GCG/twitch?sullyid=<id>&limit=<n>`
 
 Variante sans recherche : renvoie seulement les jeux pour un ID SullyGnome.
@@ -44,4 +52,5 @@ et gèrent `OPTIONS`.
 ```bash
 wrangler deploy
 wrangler secret put STEAM_API_KEY
+wrangler secret put JINA_API_KEY
 ```

@@ -43,7 +43,7 @@ export default {
     }
 
     if (url.pathname === '/GCG/twitch') {
-      return handleTwitch(url);
+      return handleTwitch(url, env);
     }
 
     return json({ error: 'Not found' }, 404);
@@ -78,7 +78,7 @@ async function handleSteam(url, env) {
 
 /* ------------------------------- Twitch ------------------------------ */
 
-async function handleTwitch(url) {
+async function handleTwitch(url, env) {
   const pseudo = (url.searchParams.get('pseudo') || '').trim();
   const sullyIdParam = (url.searchParams.get('sullyid') || '').trim();
 
@@ -93,7 +93,7 @@ async function handleTwitch(url) {
     let streamer = null;
 
     if (pseudo) {
-      streamer = await searchStreamer(pseudo);
+      streamer = await searchStreamer(pseudo, env);
       if (!streamer) {
         return json({ error: 'Streamer not found' }, 404);
       }
@@ -104,7 +104,7 @@ async function handleTwitch(url) {
       return json({ error: 'Invalid sullyid' }, 400);
     }
 
-    const games = await fetchGames(sullyId, limit);
+    const games = await fetchGames(sullyId, limit, env);
 
     if (streamer) {
       return json({ streamer, games });
@@ -116,14 +116,18 @@ async function handleTwitch(url) {
   }
 }
 
-async function sullyFetch(path) {
+const DIRECT_SULLY_HEADERS = {
+  Accept: 'application/json',
+  'User-Agent': 'GameChartGussr/1.0',
+};
+
+const RELAY_BASE = 'https://r.jina.ai/';
+const SULLY_CACHE_SECONDS = 600;
+
+/** Fetch direct SullyGnome (fonctionne en local, pas depuis un Worker). */
+async function sullyFetchDirect(path) {
   const res = await fetch(`${SULLY_BASE}${path}`, {
-    // UA simple : un UA de navigateur sans en-tetes Sec-CH-UA declenche le
-    // challenge Cloudflare de SullyGnome.
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'GameChartGussr/1.0',
-    },
+    headers: DIRECT_SULLY_HEADERS,
   });
   if (!res.ok) {
     throw new Error(`SullyGnome HTTP ${res.status}`);
@@ -131,8 +135,93 @@ async function sullyFetch(path) {
   return res.json();
 }
 
-async function searchStreamer(pseudo) {
-  const rows = await sullyFetch(`/api/standardsearch/${encodeURIComponent(pseudo)}`);
+/**
+ * Lit une URL SullyGnome via le relais r.jina.ai.
+ *
+ * Un fetch direct depuis un Cloudflare Worker est refuse par SullyGnome
+ * (HTTP 403 : le WAF bloque les IP sortantes des Workers). Le relais
+ * recupere la page depuis ses propres serveurs. Sans cle API, le relais
+ * partage un quota par IP et repond souvent 429 depuis Workers : definissez
+ * le secret JINA_API_KEY (`wrangler secret put JINA_API_KEY`).
+ */
+async function sullyFetchRelay(path, env) {
+  const relayUrl = `${RELAY_BASE}${SULLY_BASE}${path}`;
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request(relayUrl, { method: 'GET' });
+
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) return await hit.json();
+    } catch {
+      // cache indisponible (ex. workers.dev) : on continue sans
+    }
+  }
+
+  const headers = {
+    Accept: 'application/json',
+    'X-Return-Format': 'text',
+  };
+  if (env && env.JINA_API_KEY) {
+    headers.Authorization = `Bearer ${env.JINA_API_KEY}`;
+  }
+
+  const res = await fetch(relayUrl, { headers, cf: { cacheTtl: 0 } });
+  if (!res.ok) {
+    if (res.status === 429 && !(env && env.JINA_API_KEY)) {
+      throw new Error(
+        'Relais SullyGnome sature (429) : definissez le secret JINA_API_KEY dans le worker'
+      );
+    }
+    throw new Error(`SullyGnome relais HTTP ${res.status}`);
+  }
+
+  const payload = await res.json();
+  const content = payload && payload.data && payload.data.text;
+  if (!content) {
+    throw new Error('SullyGnome relais : reponse vide');
+  }
+
+  let data;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    throw new Error('SullyGnome relais : reponse non JSON');
+  }
+
+  if (cache) {
+    try {
+      const cached = new Response(JSON.stringify(data), {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': `public, max-age=${SULLY_CACHE_SECONDS}`,
+        },
+      });
+      await cache.put(cacheKey, cached);
+    } catch {
+      // cache indisponible (ex. workers.dev) : on continue sans
+    }
+  }
+
+  return data;
+}
+
+async function sullyFetch(path, env) {
+  // Avec une cle Jina, on passe directement par le relais (le direct est
+  // toujours refuse depuis Workers). Sans cle, on tente le direct (utile en
+  // local) puis le relais.
+  if (env && env.JINA_API_KEY) {
+    return sullyFetchRelay(path, env);
+  }
+  try {
+    return await sullyFetchDirect(path);
+  } catch {
+    return sullyFetchRelay(path, env);
+  }
+}
+
+async function searchStreamer(pseudo, env) {
+  const rows = await sullyFetch(`/api/standardsearch/${encodeURIComponent(pseudo)}`, env);
   if (!Array.isArray(rows) || rows.length === 0) return null;
 
   const candidate =
@@ -147,7 +236,7 @@ async function searchStreamer(pseudo) {
   };
 }
 
-async function fetchGames(sullyId, limit) {
+async function fetchGames(sullyId, limit, env) {
   const offsets = [];
   for (let offset = 0; offset < limit; offset += TWITCH_PAGE_SIZE) {
     offsets.push(offset);
@@ -156,7 +245,8 @@ async function fetchGames(sullyId, limit) {
   const results = await Promise.all(
     offsets.map((offset) =>
       sullyFetch(
-        `/api/tables/channeltables/games/${TWITCH_PERIOD_DAYS}/${sullyId}/%20/1/2/desc/${offset}/${TWITCH_PAGE_SIZE}`
+        `/api/tables/channeltables/games/${TWITCH_PERIOD_DAYS}/${sullyId}/%20/1/2/desc/${offset}/${TWITCH_PAGE_SIZE}`,
+        env
       ).catch(() => null)
     )
   );
